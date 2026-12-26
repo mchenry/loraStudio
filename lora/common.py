@@ -3,6 +3,10 @@ import json, os, re, sys
 from pathlib import Path
 from types import SimpleNamespace
 
+# Transformers otherwise fetches optional speed-up code while loading a model, and that code needs packages
+# setup doesn't install (triton). Set here because every script imports this file before Transformers.
+os.environ["USE_HUB_KERNELS"] = "NO"
+
 ROOT = Path(__file__).resolve().parent.parent
 PROJECTS = ROOT / "projects"
 BASE = "Qwen/Qwen3-8B"

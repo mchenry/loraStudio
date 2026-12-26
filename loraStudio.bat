@@ -22,5 +22,8 @@ rem Keys, if you keep them in files here. A variable that is already set wins.
 if not defined ELEVENLABS_API_KEY if exist elevenlabs_key.txt set /p ELEVENLABS_API_KEY=<elevenlabs_key.txt
 if not defined HF_TOKEN if exist hf_token.txt set /p HF_TOKEN=<hf_token.txt
 
+rem Turns off optional Transformers speed-up code that needs triton, which setup doesn't install.
+set "USE_HUB_KERNELS=NO"
+
 .venv\Scripts\python lora\app.py %*
 if errorlevel 1 pause
