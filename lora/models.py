@@ -1,8 +1,9 @@
 """Finding base models on Hugging Face and judging whether they can be trained on this GPU."""
-import json, re
+import html, json, re, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import httpx
+import modelinfo
 from common import BASE, ROOT
 
 HF = "https://huggingface.co"
@@ -68,6 +69,8 @@ def why_not(m):
         return "no standard weight files"
     if not m["chat"]:
         return "no chat format; look for an Instruct version"
+    if re.search(r"guard|reward|embedding|rerank", name):
+        return "made to check or score text, not to chat"
     if re.search(r"thinking|-r1\b|reasoning", name):
         return "always thinks aloud before answering"
     return ""
@@ -79,10 +82,10 @@ def describe(raw):
     return {"id": raw["id"], "cfg": cfg, "tags": raw.get("tags") or [], "pipeline": raw.get("pipeline_tag"),
             "params": (raw.get("safetensors") or {}).get("total") or 0, "gated": bool(raw.get("gated")),
             "license": (raw.get("cardData") or {}).get("license") or "license not stated",
-            "downloads": raw.get("downloads") or 0, "chat": bool(tc.get("chat_template") or cfg.get("chat_template_jinja"))}
+            "downloads": raw.get("downloads") or 0, "likes": raw.get("likes") or 0, "chat": bool(tc.get("chat_template") or cfg.get("chat_template_jinja"))}
 
 
-EXPAND = ["config", "safetensors", "gated", "cardData", "downloads", "tags", "pipeline_tag"]
+EXPAND = ["config", "safetensors", "gated", "cardData", "downloads", "likes", "tags", "pipeline_tag"]
 
 
 def local_model(path):
@@ -94,13 +97,34 @@ def local_model(path):
     cfg = json.loads((p / "config.json").read_text(encoding="utf-8"))
     tc = p / "tokenizer_config.json"
     chat = (p / "chat_template.jinja").exists() or (tc.exists() and "chat_template" in tc.read_text(encoding="utf-8"))
-    return {"id": path, "cfg": cfg, "tags": [], "pipeline": None, "gated": False, "license": "local folder", "downloads": 0,
+    return {"id": path, "cfg": cfg, "tags": [], "pipeline": None, "gated": False, "license": "local folder", "downloads": 0, "likes": 0,
             "params": sum(f.stat().st_size for f in p.glob("*.safetensors")) // 2, "chat": chat}
+
+
+_details = {}                                                   # repo -> (time, details), reused for ten minutes
+
+
+def details(repo):
+    """(download size in bytes, security scan) of a repo; zeros and None if Hugging Face doesn't say."""
+    hit = _details.get(repo)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    try:
+        d = fetch(f"/api/models/{repo}", blobs="true", securityStatus="true")
+    except (httpx.HTTPError, ValueError):
+        return 0, None
+    files = [f for f in d.get("siblings") or [] if re.fullmatch(r"model[^/]*\.safetensors", f["rfilename"])]
+    found = sum(f.get("size") or 0 for f in files), d.get("securityRepoStatus")
+    _details[repo] = (time.time(), found)
+    return found
 
 
 def finish(m, gpu_gb):
     m["why"] = why_not(m)
     if not m["why"]:
+        m["bytes"], scan = (0, None) if m["license"] == "local folder" else details(m["id"])
+        m["bytes"] = m["bytes"] or m["params"] * 2
+        m["info"] = modelinfo.describe(m, scan)
         if "hidden_size" not in m["cfg"]:
             try:
                 m["cfg"] = m["cfg"] | fetch(f"/{m['id']}/resolve/main/config.json")
@@ -132,23 +156,45 @@ def search(query, gpu_gb):
     found = [describe(r) for r in rows if not exact or r["id"] != exact["id"]]
     with ThreadPoolExecutor(8) as pool:
         found = ([exact] if exact else []) + list(pool.map(lambda m: finish(m, gpu_gb), found))
-    return [m for m in found if not m["why"]][:20], [m for m in found if m["why"]]
+    return [m for m in found if not m["why"]], [m for m in found if m["why"]]
 
 
 def size(params):
-    return f"{params / 1e9:.1f}B" if params >= 1e9 else f"{params / 1e6:.0f}M"
+    return f"{params / 1e9:.1f}B" if params >= 9.995e8 else f"{params / 1e6:.0f}M"
 
 
-def label(m):
-    n = m["downloads"]
-    parts = [f"{m['icon']} {m['id']}", size(m["params"]), f"needs about {m['need']:.1f} GB, {m['fit']}", m["license"]]
-    if m["gated"]:
-        parts.append("🔒 license to accept")
-    if m["id"].lower().endswith("-base"):
-        parts.append("⚠ not tuned for chat")
-    if n:
-        parts.append(f"⬇ {n / 1e6:.1f}M" if n >= 1e6 else f"⬇ {n // 1000}k" if n >= 1000 else f"⬇ {n}")
-    return "  ·  ".join(parts)
+def count(n):
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1000 else str(n)
+
+
+def facts(m):
+    return (f"{size(m['params'])} parameters · {m['bytes'] / 1e9:.1f} GB to download · {m['icon']} training needs about "
+            f"{m['need']:.1f} GB of GPU memory, {m['fit']}")
+
+
+COLUMNS = {"🛡": 4, "Model": 29, "By": 11, "Params": 8, "Download": 10, "Training needs": 13, "License": 12, "⬇": 7, "♥": 6}
+
+
+def best(found):
+    """The biggest trusted chat model that should fit, or None."""
+    ok = [m for m in found if m["icon"] == "🟢" and m["info"]["level"] == "trusted" and not m["id"].lower().endswith("-base")]
+    return max(ok, key=lambda m: m["params"], default=None)
+
+
+def table(found, picked=""):
+    star, rows = best(found), []
+    for m in found:
+        i = m["info"]
+        cells = [modelinfo.LEVELS[i["level"]][1], ("★ " if m is star else "") + m["id"],
+                 i["maker"].split(" (")[0] + ("?" if i["guessed"] else ""), size(m["params"]), f"{m['bytes'] / 1e9:.1f} GB",
+                 f"{m['icon']} {m['need']:.1f} GB", m["license"] + (" 🔒" if m["gated"] else ""), count(m["downloads"]),
+                 count(m["likes"])]
+        name = html.escape(m["id"], quote=True)
+        rows.append(f'<tr tabindex="0" data-pick="{name}"{" class=sel" if m["id"] == picked else ""}>'
+                    + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>")
+    return ("<table class='ls-table'><caption>Most downloaded first. Click a row to see more and choose it.</caption><colgroup>"
+            + "".join(f'<col style="width:{w}%">' for w in COLUMNS.values()) + "</colgroup><thead><tr>"
+            + "".join(f"<th>{h}</th>" for h in COLUMNS) + f"</tr></thead><tbody>{''.join(rows)}</tbody></table>")
 
 
 def check_access(m):

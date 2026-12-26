@@ -5,6 +5,7 @@ from pathlib import Path
 import gradio as gr
 import httpx
 import pandas as pd
+import modelinfo
 import models
 import voice
 import winjob
@@ -19,7 +20,20 @@ ICONS = ROOT / "assets"
 LOGS, SETTINGS = ROOT / "logs", ROOT / "settings.json"
 CSS = """
 .gradio-container { max-width: 1280px !important; width: 100% !important; margin: 0 auto !important; }
-.ls-files .wrap, .ls-models .wrap { max-height: 360px; overflow-y: auto; flex-direction: column; flex-wrap: nowrap; }
+.ls-files .wrap { max-height: 360px; overflow-y: auto; flex-direction: column; flex-wrap: nowrap; }
+.ls-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0; font-size: var(--text-sm); }
+.ls-table caption { caption-side: top; text-align: left; padding-bottom: 6px; color: var(--body-text-color-subdued); }
+.ls-table th, .ls-table td { padding: 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; border: none;
+  border-bottom: 1px solid var(--border-color-primary); }
+.ls-table tbody tr { cursor: pointer; }
+.ls-table tbody tr:hover, .ls-table tbody tr:focus-visible { background: var(--background-fill-secondary); }
+.ls-table tbody tr.sel { background: rgba(234,88,12,.25); font-weight: 600; }
+@media (max-width: 640px) {                     /* narrow: rating, model, maker and fit; the card has the rest */
+  .ls-table { table-layout: auto; }
+  .ls-table col { width: auto !important; }
+  .ls-table :is(th, td) { overflow-wrap: break-word; }
+  .ls-table :is(th, td):is(:nth-child(4), :nth-child(5), :nth-child(7), :nth-child(8), :nth-child(9)) { display: none; }
+}
 #ls-title { display: flex; align-items: center; gap: 14px; }
 #ls-title svg { width: 52px; height: 52px; flex: none; }
 #ls-title h1 { margin: 0; font-size: 28px; line-height: 1.2; }
@@ -28,7 +42,17 @@ CSS = """
 """
 CURVES = {"training": "#f59e0b", "held-out solo": "#60a5fa", "held-out shared": "#34d399"}
 DARK_JS = """() => { const u = new URL(window.location.href);
-  if (u.searchParams.get("__theme") !== "light") document.body.classList.add("dark"); }"""
+  if (u.searchParams.get("__theme") !== "light") document.body.classList.add("dark");
+  const pick = (e) => {                                       // a click or Enter on a model's row goes to Python
+    const tr = e.target.closest && e.target.closest(".ls-table tr[data-pick]");
+    const box = document.querySelector("#ls-pick textarea, #ls-pick input");
+    if (!tr || !box || (e.type === "keydown" && e.key !== "Enter")) return;
+    tr.closest("table").querySelectorAll("tr.sel").forEach((r) => r.classList.remove("sel"));
+    tr.classList.add("sel");
+    box.value = tr.dataset.pick + "|" + Date.now();
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  document.addEventListener("click", pick); document.addEventListener("keydown", pick); }"""
 
 
 class Current:
@@ -357,16 +381,33 @@ def account():
     return "Signed in to Hugging Face." if models.token() else "Not signed in. Only needed for models marked 🔒."
 
 
-def find_models(query):
+def show_models(good, trusted_only):
+    """What to list: the note, the table, and no choice yet."""
+    shown = [m for m in good if m["info"]["level"] == "trusted"] if trusted_only else good
+    hidden = len(good) - len(shown)
+    note = f"**{len(shown)}** models you can train" if good else "Nothing here can be trained. Try another name, such as qwen3"
+    if hidden:
+        note += f" ({hidden} hidden: not from a trusted source. Untick the box above to see them)"
+    note += "."
+    if shown:
+        note += " ★ is the biggest trusted one that should fit. ⬇ = downloads in the last month, ♥ = likes."
+    if not gpu_total():
+        note += " No NVIDIA GPU was found, so sizes are judged for a 10 GB card."
+    return note, models.table(shown) if shown else "", "", ""
+
+
+def pick_model(clicked, good):
+    m = next((m for m in good if m["id"] == clicked.rsplit("|", 1)[0]), None)
+    return (m["id"], modelinfo.card(m, models.facts(m))) if m else ("", "")
+
+
+def find_models(query, trusted_only):
     try:
         good, bad = models.search(query, gpu_total())
     except (httpx.HTTPError, ValueError) as e:
         raise gr.Error(f"Couldn't search Hugging Face: {e}")
-    note = f"{len(good)} can be trained here." if good else "Nothing here can be trained. Try another name, such as qwen3."
-    if not gpu_total():
-        note += " No NVIDIA GPU was found, so sizes are judged for a 10 GB card."
-    return (gr.Radio([(models.label(m), m["id"]) for m in good], value=None), note,
-            "\n".join(f"- {m['id']}: {m['why']}" for m in bad) or "None.")
+    cant = "\n".join(f"- {m['id']}: {m['why']}" for m in bad) or "None."
+    return good, cant, *show_models(good, trusted_only)
 
 
 def use_model(name):
@@ -375,7 +416,7 @@ def use_model(name):
     if jobs.busy:
         raise gr.Error(f"{jobs.name} is running. Wait for it, or stop it.")
     if not name:
-        raise gr.Error("Search, then pick a model from the list.")
+        raise gr.Error("Search, then click a model in the list.")
     try:
         m = models.look_up(name, gpu_total())
     except (httpx.HTTPError, ValueError) as e:
@@ -525,9 +566,16 @@ def build():
             with gr.Row(equal_height=False):
                 find = gr.Textbox(label="Search Hugging Face", placeholder="qwen3 4b, or an exact name or folder", scale=5)
                 find_btn = gr.Button("Search", variant="primary", scale=0, min_width=140)
-            found_md = gr.Markdown(f"Works with {models.FAMILY_NAMES}. 🟢 should fit this GPU, 🟡 tight, 🔴 too big. "
+            gr.Markdown(f"Works with {models.FAMILY_NAMES}. 🟢 should fit this GPU, 🟡 tight, 🔴 too big. "
                                    "These are estimates for training, which needs more memory than running.")
-            pick = gr.Radio([], label="Models you can train", elem_classes=["ls-models"])
+            trusted = gr.Checkbox(True, label="Show only ✅ trusted sources (the model's maker, or a well-known copy of the original)")
+            gr.Markdown("🛡 is about where a model comes from: ✅ trusted, ⚠️ review the reasons first, ⛔ caution, such as "
+                        "safety training removed.")
+            list_md = gr.Markdown()
+            list_html = gr.HTML(container=False, padding=False)
+            clicked = gr.Textbox(visible="hidden", elem_id="ls-pick")
+            found_state, pick = gr.State([]), gr.State("")
+            card_html = gr.HTML(container=False, padding=False)
             use_btn = gr.Button("Use this model for the project", variant="primary")
             with gr.Accordion("Found, but can't be trained here", open=False):
                 cant_md = gr.Markdown("Search first.")
@@ -746,7 +794,10 @@ def build():
 
         knobs = [epochs, lr, rank, max_len]
         q_btn.click(lambda: jobs.start("Writing questions", HERE / "make_questions.py", *CPU))
-        gr.on([find.submit, find_btn.click], find_models, find, [pick, found_md, cant_md])
+        gr.on([find.submit, find_btn.click], find_models, [find, trusted],
+              [found_state, cant_md, list_md, list_html, pick, card_html])
+        trusted.input(show_models, [found_state, trusted], [list_md, list_html, pick, card_html])
+        clicked.change(pick_model, [clicked, found_state], [pick, card_html], show_progress="hidden")
         use_btn.click(use_model, pick, model_md).then(lambda: f"**Model:** {project_base(here.p)}", None, base_md)
         in_btn.click(sign_in, key, [key, acct_md], api_visibility="private")
         out_btn.click(sign_out, None, acct_md)

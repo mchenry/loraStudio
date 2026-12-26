@@ -66,7 +66,13 @@ After changing the documents, build, write questions and train again. After chan
 
 ## Choosing a model
 
-- The list shows each model's size, license, and an estimate of the GPU memory training needs:
+- Search, then click a row to see the model's details, and press **Use this model for the project**.
+  ★ marks the biggest trusted model that should fit.
+- 🛡 rates where a model comes from: ✅ its maker or a well-known copy of the original, ⚠️ reasons to
+  look closer, ⛔ safety training removed or files flagged by Hugging Face's scanner. The details
+  give the reasons. It says nothing about how well a model behaves. Only ✅ models are listed until
+  you untick the box. The lists behind it are at the top of `lora/modelinfo.py`.
+- The list also shows each model's maker, download size, license, downloads, likes, and an estimate of the GPU memory training needs:
   🟢 should fit, 🟡 tight, 🔴 too big. These are estimates, so press **Test that it fits** on the
   Train tab before a long run. On 10 GB, about 8B is the limit, even though opStudio runs larger ones.
 - Works with Qwen 2.5 and 3, Llama, Mistral, Gemma 2, Gemma 3 1B, Phi-3 and Phi-4, Granite 3 and
