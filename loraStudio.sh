@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts LoRA Studio on macOS: sets it up the first time, loads your keys if there are any, opens the page.
-#   ./start.sh          the real thing (training needs the Windows PC: use loraStudio.bat there)
-#   ./start.sh --demo   Chat and Voice give sample replies, to try the page without a trained LoRA
+#   ./loraStudio.sh          the real thing (training needs the Windows PC: use loraStudio.bat there)
+#   ./loraStudio.sh --demo   Chat and Voice give sample replies, to try the page without a trained LoRA
 # Other options are passed on, e.g. --port 7872. Press Ctrl+C, or Quit on the page, to stop.
 set -euo pipefail
 cd "$(dirname "$0")"

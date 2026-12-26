@@ -15,10 +15,15 @@ HERE = Path(__file__).resolve().parent
 PYTHON = os.environ.get("LORA_PYTHON", sys.executable).replace("pythonw.exe", "python.exe")
 CPU = ["--no-4bit"] if os.environ.get("LORA_CPU") else []        # for testing without a GPU
 DEMO = "--demo" in sys.argv                                       # sample replies instead of a trained LoRA
+ICONS = ROOT / "assets"
 LOGS, SETTINGS = ROOT / "logs", ROOT / "settings.json"
 CSS = """
 .gradio-container { max-width: 1280px !important; width: 100% !important; margin: 0 auto !important; }
 .ls-files .wrap, .ls-models .wrap { max-height: 360px; overflow-y: auto; flex-direction: column; flex-wrap: nowrap; }
+#ls-title { display: flex; align-items: center; gap: 14px; }
+#ls-title svg { width: 52px; height: 52px; flex: none; }
+#ls-title h1 { margin: 0; font-size: 28px; line-height: 1.2; }
+#ls-title p { margin: 2px 0 0; }
 #ls-log textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 """
 CURVES = {"training": "#f59e0b", "held-out solo": "#60a5fa", "held-out shared": "#34d399"}
@@ -502,7 +507,8 @@ def plain(content):
 def build():
     with gr.Blocks(title="LoRA Studio") as demo:
         with gr.Row():
-            gr.Markdown("# LoRA Studio\nTrain a language model on a folder of documents, on this computer")
+            gr.HTML(f'<div id="ls-title">{(ICONS / "icon.svg").read_text(encoding="utf-8")}<div><h1>LoRA Studio</h1>'
+                    "<p>Train a language model on a folder of documents, on this computer</p></div></div>", padding=False)
             quit_btn = gr.Button("⏻ Quit LoRA Studio", variant="stop", size="sm", scale=0, min_width=180)
         gpu_md = gr.Markdown(gpu())
         with gr.Row():
@@ -809,6 +815,7 @@ def main():
     try:
         demo = build()
         server, _, _ = demo.queue().launch(server_name="127.0.0.1", server_port=a.port, css=CSS, js=DARK_JS,
+                                           favicon_path=ICONS / "icon.png",
                                            prevent_thread_lock=True)
         voice.add_routes(server, here, chat)
         print("LoRA Studio:", url, flush=True)

@@ -8,3 +8,4 @@ __pycache__/
 hf_token.txt
 Documents/
 .DS_Store
+*.lnk

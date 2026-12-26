@@ -12,12 +12,13 @@ Needs Python 3.12 (3.11 and 3.13 also work), a current NVIDIA driver, and about 
 1. Copy this folder to the PC, for example next to opStudio.
 2. Unload any model in opStudio, or quit it. The two can't share the GPU.
 3. Double-click `loraStudio.bat`. The first run installs PyTorch and the other packages, then
-   the page opens at <http://127.0.0.1:7871>. Keep the console window open.
+   the page opens at <http://127.0.0.1:7871>. Keep the console window open. It also makes a
+   **LoRA Studio** shortcut you can copy to your Desktop.
 
 ## On a Mac, to try the page
 
 ```bash
-./start.sh --demo
+./loraStudio.sh --demo
 ```
 
 The first run installs what the page needs into `~/.venvs/lorastudio`. With `--demo`, Chat and Voice
@@ -27,7 +28,7 @@ and exporting need the Windows PC.
 
 ## Keys
 
-Keys are optional. Both launchers (`start.sh` and `loraStudio.bat`) load these files from this folder
+Keys are optional. Both launchers (`loraStudio.sh` and `loraStudio.bat`) load these files from this folder
 if they exist, one key per file:
 
 | File | Sets | Needed for |
@@ -128,6 +129,7 @@ and only an equal amount of co-authored text. Some passages are held out to meas
 | `projects/<name>/voice.json`, `faces/` | Voice ID and settings, and pictures |
 | `projects/<name>/out/` | The trained LoRA, loss numbers and comparison |
 | `logs/<name>/` | Output of each step |
+| `assets/` | The icon |
 | `lora/` | The code; every script also runs alone with `--project NAME` |
 
 ## The KGMLoRA project
