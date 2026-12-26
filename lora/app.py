@@ -11,6 +11,7 @@ import voice
 import winjob
 from common import PROJECTS, ROOT, adapter_base, project_base, project_name, project_paths, read, write_rows
 from export import QUANTS
+from pickfolder import pick_folder
 
 HERE = Path(__file__).resolve().parent
 PYTHON = os.environ.get("LORA_PYTHON", sys.executable).replace("pythonw.exe", "python.exe")
@@ -589,10 +590,11 @@ def build():
                     out_btn = gr.Button("Sign out")
 
         with gr.Tab("2 · Documents"):
-            gr.Markdown("Point to a folder of PDF, Word (.docx), text or Markdown files in English. It works best with "
+            gr.Markdown("Choose a folder of PDF, Word (.docx), text or Markdown files in English. It works best with "
                         "one person's writing. Scanning only reads the files.")
             with gr.Row(equal_height=False):
                 folder = gr.Textbox(doc_state()["folder"], label="Folder", placeholder=r"D:\writing", scale=5)
+                browse_btn = gr.Button("📁 Browse…", scale=0, min_width=140)
                 scan_btn = gr.Button("Scan folder", variant="primary", scale=0, min_width=140)
             docs_md = gr.Markdown(doc_summary())
             gr.Markdown("Untick anything private: a LoRA can repeat its training text word for word. Passages with email "
@@ -761,10 +763,16 @@ def build():
                 raise gr.Error(f"There's already a project called {n}.")
             return ("", [], *switch(n))
 
+        def browse(path):
+            try:
+                return pick_folder(path or "") or gr.skip()
+            except RuntimeError as e:
+                raise gr.Error(str(e))
+
         def scan(path):
             path = path.strip().strip('"')
             if not path:
-                raise gr.Error("Type or paste the folder's path first.")
+                raise gr.Error("Choose a folder first.")
             jobs.start("Scan", HERE / "documents.py", "scan", "--folder", path)
 
         def build_passages(use, shared, d, m):
@@ -804,6 +812,7 @@ def build():
         smoke_btn.click(lambda *k: train(*k, "--smoke"), knobs)
         train_btn.click(lambda *k: train(*k), knobs)
         cmp_btn.click(compare, ask_box)
+        browse_btn.click(browse, folder, folder, show_progress="hidden")
         scan_btn.click(scan, folder)
         build_btn.click(build_passages, [use_cg, shared_cg, docs_df, money])
         proj_dd.input(lambda n: ([], *switch(n)), proj_dd, [bot, *whole])

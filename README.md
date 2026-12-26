@@ -46,7 +46,7 @@ Pick a project at the top, or type a name and press **Create**. Then go through 
 
 1. **Model**: search Hugging Face, pick a model and press **Use this model for the project**, or
    keep Qwen3-8B. See *Choosing a model* below.
-2. **Documents**: paste a folder's path and press **Scan folder**. It reads PDF, Word (.docx),
+2. **Documents**: press **Browse…** to choose a folder (or paste its path), then **Scan folder**. It reads PDF, Word (.docx),
    text and Markdown files, including subfolders, and changes none of them. Untick what it
    shouldn't learn from, tick the co-authored ones, and press **Save choices and build passages**.
 3. **Questions**: press **Write questions**. The first time, this downloads the model (about
@@ -138,7 +138,7 @@ and only an equal amount of co-authored text. Some passages are held out to meas
 | `assets/` | The icon |
 | `lora/` | The code; every script also runs alone with `--project NAME` |
 
-## The KGMLoRA project
+## The KGMQwen3 project
 
 The first project, kept only on the author's computers. Its passages are already built, so choose a
 model or keep Qwen3-8B, then start at **Questions**.
