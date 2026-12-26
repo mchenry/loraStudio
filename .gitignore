@@ -1,0 +1,10 @@
+.venv/
+tools/
+projects/
+logs/
+settings.json
+__pycache__/
+*_key.txt
+hf_token.txt
+Documents/
+.DS_Store

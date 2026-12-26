@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice chat · LoRA Studio</title>
+<style>
+  :root { --bg:#18181b; --panel:#27272a; --line:#3f3f46; --text:#f4f4f5; --dim:#a1a1aa; --go:#ea580c; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 "Source Sans Pro", system-ui, sans-serif; }
+  main { max-width:1100px; height:100vh; margin:0 auto; padding:24px; display:grid; grid-template-columns:320px 1fr; gap:28px; }
+  .who { display:flex; flex-direction:column; gap:14px; }
+  #face { width:100%; aspect-ratio:4/5; border-radius:14px; object-fit:cover; background:var(--panel); border:3px solid var(--line); }
+  #letter { display:flex; align-items:center; justify-content:center; font-size:120px; color:var(--dim); }
+  .speaking #face, .speaking #letter { border-color:var(--go); }
+  [hidden] { display:none !important; }
+  h1 { font-size:24px; margin:0; }
+  #status { color:var(--dim); min-height:24px; }
+  #meter { height:6px; background:var(--panel); border-radius:3px; overflow:hidden; }
+  #meter div { height:100%; width:0; background:#22c55e; }
+  button { font:inherit; font-weight:600; color:var(--text); background:#52525b; border:0; border-radius:8px; padding:10px 16px; cursor:pointer; }
+  button.go { background:var(--go); }
+  button:disabled { opacity:.45; cursor:default; }
+  .talk { display:flex; flex-direction:column; min-height:0; gap:14px; }
+  #log { flex:1; overflow-y:auto; background:var(--panel); border-radius:14px; padding:18px; }
+  #log p { margin:0 0 14px; white-space:pre-wrap; }
+  #log b { display:block; font-size:13px; color:var(--dim); }
+  #log .bad { color:#fca5a5; }
+  form { display:flex; gap:10px; }
+  input { flex:1; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  small { color:var(--dim); }
+  @media (max-width:760px) { main { grid-template-columns:1fr; height:auto; } #face, #letter { max-width:220px; } #log { min-height:40vh; } }
+</style>
+</head>
+<body>
+<main id="main">
+  <section class="who">
+    <img id="face" alt="" hidden><div id="letter" hidden></div>
+    <h1 id="name"></h1>
+    <div id="status" role="status">Press Start, then talk</div>
+    <div id="meter"><div></div></div>
+    <button id="start" class="go">Start</button>
+    <button id="hush" disabled>Stop this reply</button>
+    <small>An AI trained on this author's writing, not the person. It can state wrong things confidently.</small>
+  </section>
+  <section class="talk">
+    <div id="log" aria-live="polite"></div>
+    <form id="typed"><input id="box" placeholder="Or type a message" aria-label="Message" autocomplete="off">
+      <button>Send</button><button type="button" id="fresh">New chat</button></form>
+  </section>
+</main>
+<script>
+const INFO = __INFO__;
+const $ = id => document.getElementById(id);
+const SILENCE = 0.8, MIN_SPEECH = 0.3, MAX_SPEECH = 30, RATE = 16000;     // seconds, seconds, seconds, Hz
+let turns = [], loaded = false, busy = false, turn = 0;
+let ctx, mic, node, listening = false, quiet = [], floor = 0, level0 = 0.02, heard = null, still = 0;
+const player = new Audio();
+let endClip = null;
+
+document.title = `${INFO.name} · voice chat`;
+$("name").textContent = INFO.name;
+$("letter").textContent = INFO.name.slice(0, 1).toUpperCase();
+function face(state) {
+  const show = INFO.faces.includes(state) ? state : INFO.faces.includes("base") ? "base" : "";
+  $("face").hidden = !show; $("letter").hidden = !!show;
+  if (show && $("face").dataset.state !== show) { $("face").dataset.state = show; $("face").src = "/voice/face/" + show; }
+}
+INFO.faces.forEach(f => { new Image().src = "/voice/face/" + f; });
+face("base");
+
+const status = t => { $("status").textContent = t; };
+const resting = () => status(listening ? "Listening" : loaded ? "Ready. Press Start to talk, or type" : "Press Start, then talk");
+function line(who, text, bad) {
+  const p = document.createElement("p"), b = document.createElement("b"), s = document.createElement("span");
+  b.textContent = who; s.textContent = text; if (bad) s.className = "bad";
+  p.append(b, s); $("log").append(p); $("log").scrollTop = 1e9;
+  return s;
+}
+async function call(name, body) {
+  let r;
+  try { r = await fetch("/voice/" + name, { method: "POST", body, headers: { "x-lora-studio": "1", "x-project": encodeURI(INFO.project) } }); }
+  catch (e) { throw new Error("LoRA Studio isn't running. Start it again, then reload this page."); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Error " + r.status);
+  return r;
+}
+
+async function load() {
+  if (loaded) return true;
+  status("Loading the model… the first time takes a minute or more"); face("thinking");
+  try { await call("load"); loaded = true; }
+  catch (e) { line("Problem", e.message, true); status("Not loaded"); }
+  face(loaded ? "base" : "sorry");
+  return loaded;
+}
+
+// ---- Speaking: whole sentences are sent while the rest is still being written ----
+function play(url) {
+  return new Promise(done => {
+    endClip = () => { endClip = null; player.onended = player.onerror = null; player.pause(); done(); };
+    player.onended = player.onerror = endClip;
+    player.src = url;
+    player.play().catch(() => { line("Problem", "The browser blocked the sound. Click the page, then try again.", true); endClip && endClip(); });
+  });
+}
+function speaker(mine) {
+  let chain = Promise.resolve(), failed = false;
+  return {
+    say(text) {
+      if (!INFO.speaks || failed) return;
+      const before = chain;
+      // Fetch one clip ahead of the one playing, no more: each costs credits.
+      const clip = gate.then(() => mine === turn && !failed ? call("speak", JSON.stringify({ text })).then(r => r.blob()) : null)
+        .catch(e => { if (!failed) line("Problem", e.message, true); failed = true; return null; });
+      let free; gate = new Promise(r => { free = r; });
+      chain = before.then(async () => {
+        const blob = await clip;
+        free();
+        if (!blob || !blob.size || mine !== turn) return;
+        const url = URL.createObjectURL(blob);
+        status("Speaking"); face("info"); $("main").classList.add("speaking");
+        await play(url);
+        URL.revokeObjectURL(url);
+      });
+    },
+    finished: () => chain,
+  };
+}
+let gate = Promise.resolve();
+function cut(text, least) {                                   // end of the last whole sentence, or 0
+  let end = 0;
+  for (const m of text.matchAll(/[.!?]["')\]”’]*\s+/g)) end = m.index + m[0].length;
+  return end >= least ? end : 0;
+}
+const unable = t => /\b(sorry|apologi[sz]e|unable to|i(?:'m| am) not sure|i don['’]t (?:know|have)|i can(?:['’]t|not))\b/i.test(t.slice(0, 140));
+
+async function respond(text) {
+  const mine = ++turn;
+  busy = true; gate = Promise.resolve();
+  const pair = { asked: text, reply: "" };                    // kept together, so an interruption can't mix up the order
+  const messages = turns.filter(t => t.reply).flatMap(t => [{ role: "user", content: t.asked }, { role: "assistant", content: t.reply }]);
+  messages.push({ role: "user", content: text });
+  line("You", text); turns.push(pair);
+  status("Thinking"); face("thinking"); $("hush").disabled = false;
+  const out = speaker(mine);
+  let reply = "", spoken = 0, span = null, problem = "";
+  try {
+    const reader = (await call("ask", JSON.stringify({ messages }))).body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const rows = (rest + value).split("\n"); rest = rows.pop();
+      for (const row of rows) {
+        const d = JSON.parse(row);
+        if (d.error) problem = d.error;
+        if (!d.text || mine !== turn) continue;
+        pair.reply = reply += d.text;
+        span = span || line(INFO.name, "");
+        span.textContent = reply; $("log").scrollTop = 1e9;
+        const n = cut(reply.slice(spoken), spoken ? 140 : 40);
+        if (n) { out.say(reply.slice(spoken, spoken + n)); spoken += n; }
+      }
+    }
+  } catch (e) { problem = e.message; }
+  if (mine === turn) {
+    const last = reply.slice(spoken).trim();
+    // A reply cut off by the length limit ends mid-sentence; don't read out the fragment.
+    if (last && (!spoken || /[.!?]["')\]”’]*$/.test(last))) out.say(last);
+    if (problem) { line("Problem", problem, true); if (/loaded|stopped/.test(problem)) loaded = false; }
+    await out.finished();
+  }
+  if (mine !== turn) return;                                  // interrupted: hush() has already reset the page
+  settle(problem || unable(reply) ? "sorry" : "base");
+}
+function settle(look) {
+  busy = false; heard = null; quiet = [];
+  $("main").classList.remove("speaking"); $("hush").disabled = true;
+  face(look); resting();
+}
+function hush() {
+  if (!busy) return;
+  turn++;
+  if (endClip) endClip();
+  call("stop").catch(() => {});
+  settle("base");
+}
+
+// ---- Listening: same approach as docent, measure the room, then wait for speech and a pause ----
+function wav(chunks, rate) {
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  const step = rate / RATE, n = Math.floor(all.length / step), v = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {                               // average the samples each output sample covers
+    const a = Math.floor(i * step), b = Math.max(a + 1, Math.floor((i + 1) * step));
+    let s = 0;
+    for (let j = a; j < b; j++) s += all[j];
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s / (b - a))) * 0x7fff, true);
+  }
+  return new Blob([v], { type: "audio/wav" });
+}
+function onAudio(e) {
+  const buf = new Float32Array(e.inputBuffer.getChannelData(0)), secs = buf.length / ctx.sampleRate;
+  const level = Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length);
+  if (busy) { $("meter").firstChild.style.width = 0; return; }              // don't hear our own voice
+  if (floor !== null) {
+    quiet.push(level); floor += secs;
+    if (floor >= 1) {
+      // The quieter moments, with a limit, so talking too soon doesn't make it deaf afterwards.
+      level0 = Math.min(Math.max(quiet.sort((a, b) => a - b)[quiet.length >> 2] * 3, 0.015), 0.06);
+      floor = null; quiet = []; resting();
+    }
+    return;
+  }
+  $("meter").firstChild.style.width = Math.min(100, level / level0 * 40) + "%";
+  if (level > level0) {
+    if (!heard) { heard = { chunks: quiet, voiced: 0 }; quiet = []; status("Hearing you"); }
+    still = 0; heard.voiced += secs;
+  } else if (heard) still += secs;
+  if (!heard) { quiet.push(buf); if (quiet.length > 3) quiet.shift(); return; }   // keeps the first syllable
+  heard.chunks.push(buf);
+  if (still >= SILENCE || heard.chunks.length * secs >= MAX_SPEECH) sayIt();
+}
+async function sayIt() {
+  const h = heard, rate = ctx.sampleRate;
+  heard = null; still = 0;
+  if (h.voiced < MIN_SPEECH) { resting(); return; }
+  const mine = ++turn;
+  busy = true; status("Writing down what you said"); face("thinking"); $("hush").disabled = false;
+  let text = "", problem = "";
+  try { text = (await (await call("transcribe", wav(h.chunks, rate))).json()).text; } catch (e) { problem = e.message; }
+  if (mine !== turn) return;
+  if (text) return respond(text);
+  if (problem) line("Problem", problem, true);
+  settle(problem ? "sorry" : "base");
+  if (!problem) status("Didn't catch that. Listening");
+}
+async function start() {
+  $("start").disabled = true;
+  try {
+    if (!(await load())) return;
+    try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { line("Problem", "The microphone isn't available. Allow it in the browser's address bar, or type instead.", true); resting(); return; }
+    ctx = new AudioContext(); await ctx.resume();
+    node = ctx.createScriptProcessor(4096, 1, 1); node.onaudioprocess = onAudio;
+    ctx.createMediaStreamSource(mic).connect(node); node.connect(ctx.destination);
+    floor = 0; quiet = []; heard = null; listening = true;
+    $("start").textContent = "Stop listening"; $("start").className = "";
+    status("Measuring the room. Stay quiet for a second");
+  } finally { $("start").disabled = false; }
+}
+function stop() {
+  hush(); listening = false; heard = null;
+  node.onaudioprocess = null; mic.getTracks().forEach(t => t.stop()); ctx.close();
+  $("meter").firstChild.style.width = 0; $("start").textContent = "Start"; $("start").className = "go"; resting();
+}
+$("start").onclick = () => listening ? stop() : start();
+$("hush").onclick = hush;
+$("fresh").onclick = () => { hush(); turns = []; $("log").textContent = ""; face("base"); };
+$("typed").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("box").value.trim();
+  if (!text || busy) return;
+  $("box").value = ""; busy = true;
+  if (await load()) respond(text); else { busy = false; $("box").value = text; }
+};
+if (!INFO.speaks) line("Note", "Replies will be shown but not spoken. Add an ElevenLabs key and a voice ID on LoRA Studio's Voice tab, then reload this page.");
+</script>
+</body>
+</html>
