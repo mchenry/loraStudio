@@ -2,7 +2,7 @@
 
 A browser page, in the style of opStudio, that reads a folder of documents, trains a LoRA on
 a model you choose (Qwen3-8B unless you change it) with an RTX 3080, compares the two, lets you chat with it, and exports it
-to opStudio. Each LoRA is its own project. The first one, `KGMLoRA`, is already set up.
+to opStudio. Each LoRA is its own project.
 
 ## Setup (Windows PC with an NVIDIA GPU, 10 GB or more)
 
@@ -132,8 +132,5 @@ and only an equal amount of co-authored text. Some passages are held out to meas
 
 ## The KGMLoRA project
 
-Uses 22 of the 27 PDFs in `Documents`, three of them solo-authored. Left out: the CV, the 2025
-budget strategy and the Tiger Team note (personal or staff details), and two PDFs whose text
-doesn't extract cleanly. Its passages are already built, so choose a model or keep Qwen3-8B, then start at
-**Questions**.
-Its voice ID and the four pictures come from docent's KGM profile.
+The first project, kept only on the author's computers. Its passages are already built, so choose a
+model or keep Qwen3-8B, then start at **Questions**.
