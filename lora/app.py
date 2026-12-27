@@ -629,10 +629,13 @@ def build():
             with gr.Row():
                 with gr.Column(scale=1, min_width=300):
                     base_md = gr.Markdown(f"**Model:** {project_base(here.p)}")
+                    resume = gr.Checkbox(False, label="Continue from the current LoRA",
+                                         info="Trains it for this many more epochs, and replaces it only if the result scores "
+                                              "better. Unticked, training starts over and replaces it.")
                     epochs = gr.Slider(1, 10, 4, step=1, label="Epochs", info="Too many and it starts reciting")
                     with gr.Accordion("More settings", open=False):
                         lr = gr.Number(1e-4, label="Learning rate")
-                        rank = gr.Slider(4, 64, 16, step=4, label="LoRA rank")
+                        rank = gr.Slider(4, 64, 16, step=4, label="LoRA rank", info="Not used when continuing")
                         max_len = gr.Slider(384, 2048, 1024, step=128, label="Longest example (tokens)",
                                             info="Lower this first if memory runs out")
                     smoke_btn = gr.Button("Test that it fits")
@@ -789,18 +792,21 @@ def build():
             here.p.ask.write_text(text.strip() + "\n" if text.strip() else "", encoding="utf-8")
             jobs.start("Comparison", HERE / "compare.py", *CPU)
 
-        def train(e, l, r, m, *smoke):
+        def train(e, l, r, m, more, *smoke):
             if not chat_rows():
                 raise gr.Error("Write the questions first, on the Questions tab.")
+            if more and not trained():
+                raise gr.Error("This project has no LoRA to continue from yet. Untick Continue from the current LoRA.")
             jobs.start("Memory test" if smoke else "Training", HERE / "train.py", "--epochs", int(e),
-                       "--lr", l, "--rank", int(r), "--max-len", int(m), *smoke, *CPU)
+                       "--lr", l, "--rank", int(r), "--max-len", int(m),
+                       *(["--resume"] if more else []), *smoke, *CPU)
 
         def export(folder, n, q):
             idle()
             remember(opstudio=folder)
             jobs.start("Export", HERE / "export.py", "--opstudio", folder, "--name", n, "--quant", q)
 
-        knobs = [epochs, lr, rank, max_len]
+        knobs = [epochs, lr, rank, max_len, resume]
         q_btn.click(lambda: jobs.start("Writing questions", HERE / "make_questions.py", *CPU))
         gr.on([find.submit, find_btn.click], find_models, [find, trusted],
               [found_state, cant_md, list_md, list_html, pick, card_html])

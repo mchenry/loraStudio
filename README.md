@@ -55,7 +55,9 @@ Pick a project at the top, or type a name and press **Create**. Then go through 
    Add your own question-and-answer examples here too.
 4. **Train**: press **Test that it fits**, then **Train**. If memory runs out, lower *Longest
    example* to 768 or 640 under More settings, or pick a smaller model. When the held-out line
-   stops falling, more epochs won't help.
+   stops falling, more epochs won't help. To train a finished LoRA further, tick **Continue from the
+   current LoRA** first: it picks up from the best epoch and is replaced only if the result scores
+   better. Without it, training starts over and replaces the LoRA.
 5. **Compare**: the same questions answered by the original model and with the LoRA.
 6. **Chat**: talk to it; untick *Use the LoRA* to hear the original model.
 7. **Voice**: talk to it out loud. See *Voice chat* below.
