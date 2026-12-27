@@ -9,7 +9,7 @@ import modelinfo
 import models
 import voice
 import winjob
-from common import PROJECTS, ROOT, adapter_base, project_base, project_name, project_paths, read, write_rows
+from common import PROJECTS, ROOT, adapter_base, project_base, project_name, project_paths, read, strength, write_rows
 from export import QUANTS
 from pickfolder import pick_folder
 
@@ -211,7 +211,7 @@ class Chat:
         with self.lock:
             if not self.loaded:
                 raise gr.Error("Load the model first.")
-            self.send({"messages": messages, **how})
+            self.send({"messages": messages, "strength": strength(here.p), **how})
             text, d = "", {}
             try:
                 while not d.get("done"):
@@ -659,6 +659,9 @@ def build():
                         load_btn = gr.Button("Load", variant="primary")
                         unload_btn = gr.Button("Unload")
                     use = gr.Checkbox(True, label="Use the LoRA", info="Off = the original model, for comparison")
+                    amount = gr.Slider(0, 1, strength(here.p), step=0.05, label="LoRA strength",
+                                       info="Lower it if replies ramble or read like a document. 1 = as trained. Voice chat "
+                                            "uses it too")
                     temp = gr.Slider(0, 1.5, 0.7, step=0.05, label="Temperature")
                     top_p = gr.Slider(0.05, 1, 0.8, step=0.05, label="Top-p")
                     max_new = gr.Slider(64, 1500, 500, step=20, label="Max reply tokens")
@@ -738,11 +741,11 @@ def build():
             finished, [now, last], [last, *results], show_progress="hidden")
 
         spoken = [v_name, v_id, v_model, v_listen, *v_faces]
-        whole = [proj_dd, folder, money, ask_box, name, plot, voice_md, sample, *spoken, *results]
+        whole = [amount, proj_dd, folder, money, ask_box, name, plot, voice_md, sample, *spoken, *results]
 
         def everything():
             d = doc_state()
-            return (gr.Dropdown(projects(), value=here.p.name or None), d["folder"], d["skip_money"], asks(), here.p.name,
+            return (strength(here.p), gr.Dropdown(projects(), value=here.p.name or None), d["folder"], d["skip_money"], asks(), here.p.name,
                     curve(), "", None, *voice_state(), *refresh())
 
         def switch(n):
@@ -840,6 +843,10 @@ def build():
             finally:
                 yield chat_status()
 
+        def save_strength(v):
+            if here.p.name:
+                here.p.chat.write_text(json.dumps({"strength": v}), encoding="utf-8")
+
         def respond(text, history, lora, t, p, n):
             if not text.strip():
                 yield gr.skip(), gr.skip()
@@ -857,6 +864,7 @@ def build():
         msg.submit(respond, [msg, bot, use, temp, top_p, max_new], [msg, bot], concurrency_limit=1)
         halt.click(lambda: chat.loaded and chat.send({"stop": True}), None, None)
         clear.click(lambda: [], None, bot)
+        amount.input(save_strength, amount, None, show_progress="hidden")
 
         def quit_app():
             jobs.stop()

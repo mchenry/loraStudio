@@ -59,7 +59,9 @@ Pick a project at the top, or type a name and press **Create**. Then go through 
    current LoRA** first: it picks up from the best epoch and is replaced only if the result scores
    better. Without it, training starts over and replaces the LoRA.
 5. **Compare**: the same questions answered by the original model and with the LoRA.
-6. **Chat**: talk to it; untick *Use the LoRA* to hear the original model.
+6. **Chat**: talk to it; untick *Use the LoRA* to hear the original model. If replies ramble
+   or read like a document, lower **LoRA strength**; voice chat uses it too. Exports and Compare always use
+   the full LoRA. The LoRA can invent facts, including about the author.
 7. **Voice**: talk to it out loud. See *Voice chat* below.
 8. **Export**: makes one GGUF file in opStudio's `models` folder. In opStudio, refresh the model
    list, load it, and clear the **System prompt** box, because LoRAs are trained without one.

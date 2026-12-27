@@ -10,12 +10,13 @@ os.environ["USE_HUB_KERNELS"] = "NO"
 ROOT = Path(__file__).resolve().parent.parent
 PROJECTS = ROOT / "projects"
 BASE = "Qwen/Qwen3-8B"
+NO_LOOPS = {"repetition_penalty": 1.1, "no_repeat_ngram_size": 16}     # a small LoRA can otherwise repeat a phrase forever
 
 
 def project_paths(name):
     p = PROJECTS / name
     return SimpleNamespace(
-        name=name, root=p, docs=p / "documents.json", model=p / "model.json", data=p / "data", out=p / "out",
+        name=name, root=p, docs=p / "documents.json", model=p / "model.json", chat=p / "chat.json", data=p / "data", out=p / "out",
         own=p / "data" / "own_examples.jsonl",              # pairs added on the Questions tab
         ask=p / "compare_questions.txt", adapter=p / "out" / "adapter",
         metrics=p / "out" / "metrics.jsonl", compare=p / "out" / "compare.md")
@@ -53,6 +54,14 @@ def adapter_base(p=P):
     """The model the saved adapter was trained on."""
     f = p.adapter / "adapter_config.json"
     return json.loads(f.read_text(encoding="utf-8"))["base_model_name_or_path"] if f.exists() else project_base(p)
+
+
+def strength(p=P):
+    """How much of the LoRA to use in chat and voice: 1 is as trained, 0 is the original model."""
+    try:
+        return min(1.0, max(0.0, float(json.loads(p.chat.read_text(encoding="utf-8"))["strength"])))
+    except (OSError, ValueError, KeyError, TypeError):
+        return 1.0
 
 
 def write_rows(path, rows):
@@ -123,7 +132,7 @@ def generate(model, tok, user, max_new=400, sample=True):
     import torch
     ids = tok(prompt_text(tok, user), return_tensors="pt", add_special_tokens=False,
               return_token_type_ids=False).to(model.device)
-    how = {"do_sample": True, "temperature": 0.7, "top_p": 0.8, "top_k": 20} if sample else {"do_sample": False}
+    how = {"do_sample": True, "temperature": 0.7, "top_p": 0.8, "top_k": 20, **NO_LOOPS} if sample else {"do_sample": False}
     with torch.no_grad():
         out = model.generate(**ids, max_new_tokens=max_new, pad_token_id=tok.pad_token_id, **how)
     return tok.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=True).strip()

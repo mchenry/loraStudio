@@ -1,7 +1,7 @@
 """Holds the model for the Chat tab in its own process, so Unload always frees the GPU.
 Reads one JSON request per line; answers with lines starting with @@."""
 import argparse, json, queue, sys, threading
-from common import P, adapter_base, load_base, prompt_text
+from common import NO_LOOPS, P, adapter_base, load_base, prompt_text
 
 
 def main():
@@ -10,6 +10,7 @@ def main():
     a = ap.parse_args()
     import contextlib, torch
     from peft import PeftModel
+    from peft.helpers import rescale_adapter_scale
     from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
     say = lambda **d: print("@@" + json.dumps(d), flush=True)
     model, tok = load_base(adapter_base(), not a.no_4bit)
@@ -38,14 +39,15 @@ def main():
                 break
             turns = turns[2:]
         stream = TextIteratorStreamer(tok, skip_prompt=True, skip_special_tokens=True)
-        err = []
+        err, part = [], float(d.get("strength", 1)) if d["lora"] else 0.0
+        blend = contextlib.nullcontext() if part == 1 else rescale_adapter_scale(model, part) if part else model.disable_adapter()
 
         def run():
             try:
-                with torch.no_grad(), (contextlib.nullcontext() if d["lora"] else model.disable_adapter()):
+                with torch.no_grad(), blend:
                     model.generate(**ids.to(model.device), streamer=stream, max_new_tokens=d["max_new"],
                                    do_sample=d["temperature"] > 0, temperature=d["temperature"] or 1.0,
-                                   top_p=d["top_p"], top_k=20, pad_token_id=tok.pad_token_id,
+                                   top_p=d["top_p"], top_k=20, **NO_LOOPS, pad_token_id=tok.pad_token_id,
                                    stopping_criteria=StoppingCriteriaList([Stop()]))
             except Exception as e:
                 err.append(str(e))
