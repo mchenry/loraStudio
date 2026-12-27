@@ -1,10 +1,11 @@
 """LoRA Studio: a browser page that trains a LoRA on a folder of documents, then compares it,
 chats with it and exports it. Each LoRA is a project in projects/."""
-import argparse, collections, json, os, queue, re, signal, subprocess, sys, threading, webbrowser
+import argparse, collections, json, os, queue, re, signal, subprocess, sys, threading, time, webbrowser
 from pathlib import Path
 import gradio as gr
 import httpx
 import pandas as pd
+import appversion
 import modelinfo
 import models
 import voice
@@ -19,6 +20,7 @@ CPU = ["--no-4bit"] if os.environ.get("LORA_CPU") else []        # for testing w
 DEMO = "--demo" in sys.argv                                       # sample replies instead of a trained LoRA
 ICONS = ROOT / "assets"
 LOGS, SETTINGS = ROOT / "logs", ROOT / "settings.json"
+REMOVED = PROJECTS / ".removed"                                   # projects() skips names that start with a dot
 CSS = """
 .gradio-container { max-width: 1280px !important; width: 100% !important; margin: 0 auto !important; }
 .ls-files .wrap { max-height: 360px; overflow-y: auto; flex-direction: column; flex-wrap: nowrap; }
@@ -39,6 +41,7 @@ CSS = """
 #ls-title svg { width: 52px; height: 52px; flex: none; }
 #ls-title h1 { margin: 0; font-size: 28px; line-height: 1.2; }
 #ls-title p { margin: 2px 0 0; }
+#ls-voice { font-size: 22px; padding: 18px; }
 #ls-log textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 """
 CURVES = {"training": "#f59e0b", "held-out solo": "#60a5fa", "held-out shared": "#34d399"}
@@ -72,6 +75,30 @@ here = Current()
 def projects():
     return sorted((d.name for d in PROJECTS.iterdir() if d.is_dir() and not d.name.startswith(".")), key=str.lower) \
         if PROJECTS.exists() else []
+
+
+def remove_project(name):
+    """Move a project out of the list, where it can be brought back by hand, and open another."""
+    with jobs.lock:                                     # so nothing starts in the project meanwhile
+        idle()
+        if not name or name != here.p.name:
+            raise gr.Error("Another project is open now. Press Remove again for the one you mean.")
+        chat.unload()
+        to = REMOVED / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            REMOVED.mkdir(exist_ok=True)
+            here.p.root.rename(to)                      # all or nothing, unlike copying and deleting
+        except OSError as e:
+            raise gr.Error(f"Couldn't remove {name}: {e.strerror}. Close any of its files or folders that are open, "
+                           "then try again.")
+        jobs.name, jobs.state = "", "idle"
+        jobs.lines.clear()
+        left = projects()
+        if left:
+            here.open(left[0])
+        else:
+            here.p = project_paths("")
+    return to
 
 
 def trained():
@@ -593,7 +620,8 @@ def build():
     with gr.Blocks(title="LoRA Studio") as demo:
         with gr.Row():
             gr.HTML(f'<div id="ls-title">{(ICONS / "icon.svg").read_text(encoding="utf-8")}<div><h1>LoRA Studio</h1>'
-                    "<p>Train a language model on a folder of documents, on this computer</p></div></div>", padding=False)
+                    "<p>Train a language model on a folder of documents, on this computer · version "
+                    f"<code>{appversion.label()}</code></p></div></div>", padding=False)
             quit_btn = gr.Button("⏻ Quit LoRA Studio", variant="stop", size="sm", scale=0, min_width=180)
         gpu_md = gr.Markdown(gpu())
         with gr.Row():
@@ -604,6 +632,13 @@ def build():
             proj_dd = gr.Dropdown(projects(), value=here.p.name or None, label="Project", scale=2)
             new_name = gr.Textbox(label="New project", placeholder="A name, e.g. Blog-voice", scale=2)
             new_btn = gr.Button("Create", scale=0, min_width=100)
+            rm_btn = gr.Button("Remove…", scale=0, min_width=110)
+        doomed = gr.State("")
+        with gr.Group(visible=False) as rm_box:
+            rm_md = gr.Markdown(padding=True)
+            with gr.Row():
+                rm_yes = gr.Button("Remove project", variant="stop")
+                rm_no = gr.Button("Cancel")
 
         with gr.Tab("1 · Model"):
             model_md = gr.Markdown(model_card())
@@ -727,8 +762,8 @@ def build():
                         clear = gr.Button("New chat", scale=0, min_width=110)
 
         with gr.Tab("7 · Voice"):
-            gr.Markdown("Talk to the trained LoRA out loud, in a voice and with a face you choose.\n\n"
-                        "### [🎙 Open voice chat](/voice)")
+            gr.Markdown("Talk to the trained LoRA out loud, in a voice and with a face you choose.")
+            gr.Button("🎙 Open voice chat", variant="primary", size="lg", link="/voice", link_target="_blank", elem_id="ls-voice")
             with gr.Row():
                 with gr.Column():
                     key_md = gr.Markdown(voice.key_note())
@@ -822,6 +857,22 @@ def build():
                 raise gr.Error(f"There's already a project called {n}.")
             return ("", [], *switch(n))
 
+        def ask_remove():
+            idle()
+            n = here.p.name
+            if not n:
+                raise gr.Error("There's no project to remove.")
+            has = "its trained LoRA, " if trained() else ""
+            return n, gr.Group(visible=True), (
+                f"**Remove {n}?** It leaves this list with {has}its questions, voice and other settings. Your original "
+                f"documents aren't touched. The project is moved to `{REMOVED}`, so you can move it back later, or "
+                "delete it there to free the space.")
+
+        def remove(n):
+            to = remove_project(n)
+            gr.Info(f"Removed {n}. It's in {to}")
+            return (gr.Group(visible=False), [], *everything())
+
         def browse(path):
             try:
                 return pick_folder(path or "") or gr.skip()
@@ -879,6 +930,9 @@ def build():
         build_btn.click(build_passages, [use_cg, shared_cg, docs_df, money])
         proj_dd.input(lambda n: ([], *switch(n)), proj_dd, [bot, *whole])
         new_btn.click(create, new_name, [new_name, bot, *whole])
+        rm_btn.click(ask_remove, None, [doomed, rm_box, rm_md])
+        rm_yes.click(remove, doomed, [rm_box, bot, *whole])
+        gr.on([rm_no.click, proj_dd.input, new_btn.click], lambda: gr.Group(visible=False), None, rm_box, show_progress="hidden")
         key_btn.click(save_key, v_key, [v_key, key_md], api_visibility="private")
         forget_btn.click(lambda: (voice.forget_key(), voice.key_note())[1], None, key_md, api_visibility="private")
         voice_btn.click(save_voice, spoken, voice_md)

@@ -15,6 +15,14 @@ Needs Python 3.12 (3.11 and 3.13 also work), a current NVIDIA driver, and about 
    the page opens at <http://127.0.0.1:7871>. Keep the console window open. It also makes a
    **LoRA Studio** shortcut you can copy to your Desktop.
 
+To stop it, press **Quit LoRA Studio** on the page. If it's stuck, or `git pull` says a file is in use,
+double-click `stop-loraStudio.bat`. It ends only this folder's LoRA Studio and what it started; training
+stopped this way keeps only what it had already saved.
+
+The page header shows the version that's running: the git commit, such as `version ac1ae41`, or `dev` and a
+fingerprint of the code if the folder isn't a git clone. If it's still the old one after an update, restart
+LoRA Studio.
+
 ## On a Mac, to try the page
 
 ```bash
@@ -42,7 +50,9 @@ folder copies them too.
 
 ## Using it
 
-Pick a project at the top, or type a name and press **Create**. Then go through the tabs:
+Pick a project at the top, or type a name and press **Create**. **Remove…** takes the open
+project off the list, after asking; it's moved to `projects/.removed/`, not deleted. Then go through
+the tabs:
 
 1. **Model**: search Hugging Face, pick a model and press **Use this model for the project**, or
    keep Qwen3-8B. See *Choosing a model* below.
@@ -142,6 +152,7 @@ and only an equal amount of co-authored text. Some passages are held out to meas
 | `projects/<name>/documents.json` | The folder and your choices |
 | `projects/<name>/data/` | Passages, questions and your own examples |
 | `projects/<name>/voice.json`, `faces/` | Voice ID and settings, and pictures |
+| `projects/.removed/` | Projects you removed. Move one back into `projects/` to restore it, or delete it to free the space |
 | `projects/<name>/out/` | The trained LoRA, loss numbers and comparison |
 | `logs/<name>/` | Output of each step |
 | `assets/` | The icon |
