@@ -17,8 +17,10 @@ def main():
     held = sorted(read(P.data / "chat_valid.jsonl"), key=lambda r: (r["kind"] != "question", r["authorship"] != "solo"))
     held = [r["user"] for r in held[:4 if own else 8]]
     out = []
-    for q in own + held:
-        print(q[:80], flush=True)
+    asks = own + held
+    print(f"Asking {len(asks)} questions, each with and without the LoRA. The answers appear when all are done.", flush=True)
+    for i, q in enumerate(asks, 1):
+        print(f"question {i}/{len(asks)}: {q[:80]}{'…' if len(q) > 80 else ''}", flush=True)
         with model.disable_adapter():
             plain = generate(model, tok, q, a.max_new)
         out.append(f"## {q}\n\n**Original model**\n\n{plain}\n\n**With the LoRA**\n\n{generate(model, tok, q, a.max_new)}\n")

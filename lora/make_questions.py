@@ -4,7 +4,7 @@ The base model reads each passage and writes the question it would answer, so tr
 become "question -> the author's own words". Only the questions are machine-written.
 Passages that already have a question keep it, with any edits.
 """
-import argparse
+import argparse, re
 from common import P, generate, load_base, need_project, project_base, read, write_rows
 
 ASK = """Below is a passage by an author. Write the one question a colleague might ask in conversation that this passage answers well. Address the author as "you". Don't mention a passage, text, paper or proposal. At most 25 words. Reply with the question only.
@@ -12,8 +12,13 @@ ASK = """Below is a passage by an author. Write the one question a colleague mig
 {}"""
 
 
+def unlabel(q):
+    """Without a label the model sometimes adds, such as "Assistant:"."""
+    return re.sub(r"^\W*(assistant|user|colleague|question|q)\W*:\W*", "", q, flags=re.I)
+
+
 def clean(q):
-    q = q.strip().splitlines()[0].strip().strip('"“”').strip() if q.strip() else ""
+    q = unlabel(q).strip().splitlines()[0].strip().strip('"“”').strip() if q.strip() else ""
     return q if q.endswith("?") and 4 <= len(q.split()) <= 45 else ""
 
 
@@ -34,7 +39,7 @@ def main():
         rows, made, kept = read(P.data / f"{split}.jsonl"), 0, 0
         todo = [r for r in rows if r["kind"] == "draft"]
         for i, r in enumerate(todo, 1):
-            q = have.get(r["answer"], "")
+            q = unlabel(have.get(r["answer"], ""))
             kept += bool(q)
             if not q:
                 if model is None:
