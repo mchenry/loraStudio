@@ -53,6 +53,11 @@ Pick a project at the top, or type a name and press **Create**. Then go through 
    16 GB for Qwen3-8B). It writes a question for each passage; read them, fix any that don't fit, and press
    **Save my edits**. Pressing Write questions again only fills in passages that have none.
    Add your own question-and-answer examples here too.
+   Then press **Write chat examples**. Passages alone teach it to write documents, so ask it anything
+   and it recites a paper. This step has the model turn each passage into a short spoken reply, and adds
+   some small talk. Read them, since the wording is partly the model's; empty a reply to leave it out.
+   The first few are about the author and start blank: only they can answer them. If the LoRA was
+   already trained without chat examples, train it again from the start rather than continuing.
 4. **Train**: press **Test that it fits**, then **Train**. If memory runs out, lower *Longest
    example* to 768 or 640 under More settings, or pick a smaller model. When the held-out line
    stops falling, more epochs won't help. To train a finished LoRA further, tick **Continue from the
@@ -66,7 +71,7 @@ Pick a project at the top, or type a name and press **Create**. Then go through 
 8. **Export**: makes one GGUF file in opStudio's `models` folder. In opStudio, refresh the model
    list, load it, and clear the **System prompt** box, because LoRAs are trained without one.
 
-After changing the documents, build, write questions and train again. After changing the model, train again.
+After changing the documents, build, write questions, write chat examples and train again. After changing the model, train again.
 
 ## Choosing a model
 

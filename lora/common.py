@@ -1,5 +1,5 @@
 """Shared by the LoRA scripts. Every LoRA is a project: a folder in projects/."""
-import json, os, re, sys
+import hashlib, json, os, re, sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +18,7 @@ def project_paths(name):
     return SimpleNamespace(
         name=name, root=p, docs=p / "documents.json", model=p / "model.json", chat=p / "chat.json", data=p / "data", out=p / "out",
         own=p / "data" / "own_examples.jsonl",              # pairs added on the Questions tab
+        talk=p / "data" / "chat_examples.jsonl",            # short spoken replies, from make_chats.py
         ask=p / "compare_questions.txt", adapter=p / "out" / "adapter",
         metrics=p / "out" / "metrics.jsonl", compare=p / "out" / "compare.md")
 
@@ -79,6 +80,32 @@ def need_project():
 def read(path):
     with open(path, encoding="utf-8") as f:
         return [json.loads(l) for l in f if l.strip()]
+
+
+def passage_key(text):
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+def talk(p=P):
+    """The chat examples by key: a passage's key, or the message itself for small talk."""
+    return {r["key"]: r for r in read(p.talk)} if p.talk.exists() else {}
+
+
+def training_rows(split, p=P):
+    """What the LoRA learns from. Once there are chat examples, questions get those short replies, and
+    passages go back to their writing prompts, so being asked something no longer means writing a document."""
+    chats, rows = talk(p), []
+    writing = {r["answer"]: r["user"] for r in read(p.data / f"{split}.jsonl") if r["kind"] == "draft"}
+    for r in read(p.data / f"chat_{split}.jsonl"):
+        talked = chats and r["kind"] == "question"
+        c = chats.get(passage_key(r["answer"])) if talked else None
+        rows.append(r | {"user": writing.get(r["answer"], r["user"]), "kind": "draft"} if talked else r)
+        if c and c["answer"].strip():
+            rows.append(r | {"answer": c["answer"].strip(), "kind": "reply"})
+    if split == "train":
+        rows += [c | {"authorship": "solo"} for c in chats.values() if c["kind"] != "reply" and c["answer"].strip()]
+        rows += read(p.own) if p.own.exists() else []
+    return rows
 
 
 def load_base(name, four_bit=True):

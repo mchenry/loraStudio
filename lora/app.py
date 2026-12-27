@@ -9,7 +9,7 @@ import modelinfo
 import models
 import voice
 import winjob
-from common import PROJECTS, ROOT, adapter_base, project_base, project_name, project_paths, read, strength, write_rows
+from common import PROJECTS, ROOT, adapter_base, project_base, project_name, project_paths, passage_key, read, strength, talk, write_rows
 from export import QUANTS
 from pickfolder import pick_folder
 
@@ -272,6 +272,7 @@ def guess_opstudio():
 
 DOC_COLS = ["File", "Title", "Type"]
 COLS = ["#", "Source", "Question", "Answer (the author's words)"]
+CHAT_COLS = ["#", "From", "Someone says", "The reply"]
 
 
 def doc_state():
@@ -354,6 +355,48 @@ def save_questions(df):
     if rows:
         write_rows(here.p.data / "chat_train.jsonl", rows)
     return data_summary()
+
+
+def chat_examples():
+    """(key, kind, message, reply) as shown: the ones about the author first, then small talk, then the passages'."""
+    kept = talk(here.p)
+    first = [(k, r["kind"], r["user"], r["answer"]) for k, r in kept.items() if r["kind"] != "reply"]
+    rows, seen = [], set()
+    for split in ("train", "valid"):
+        f = here.p.data / f"chat_{split}.jsonl"
+        for r in read(f) if f.exists() else []:
+            k = passage_key(r["answer"])
+            if r["kind"] == "question" and k in kept and k not in seen:
+                seen.add(k)
+                rows.append((k, r["source"], r["user"], kept[k]["answer"]))
+    return first + rows
+
+
+def chat_table():
+    return pd.DataFrame([[i, *r[1:]] for i, r in enumerate(chat_examples())], columns=CHAT_COLS)
+
+
+def chat_summary():
+    rows = chat_examples()
+    if not rows:
+        return "No chat examples yet."
+    used = sum(bool(r[3].strip()) for r in rows)
+    text = f"**{used}** chat examples, {len(rows) - used} blank."
+    if blank := sum(r[1] == "about you" and not r[3].strip() for r in rows):
+        text += f" ✍ **{blank}** at the top are about you, and only you can answer them."
+    return text
+
+
+def save_chats(df):
+    idle()
+    shown, kept = chat_examples(), talk(here.p)
+    for i, said, reply in zip(df[CHAT_COLS[0]], df[CHAT_COLS[2]], df[CHAT_COLS[3]]):
+        i = int(i) if str(i).strip().isdigit() else -1
+        if 0 <= i < len(shown) and shown[i][2] == said:
+            kept[shown[i][0]]["answer"] = "" if pd.isna(reply) else str(reply).strip()
+    if kept:
+        write_rows(here.p.talk, list(kept.values()))
+    return chat_summary()
 
 
 def add_own(q, a):
@@ -619,6 +662,16 @@ def build():
             with gr.Row():
                 reload_btn = gr.Button("↻ Reload table")
                 save_btn = gr.Button("Save my edits")
+            gr.Markdown("### Chat examples\nPassages teach the LoRA to write documents. These teach it to **talk**: the model "
+                        "turns each passage into a short spoken reply, and adds some small talk. The wording is partly the "
+                        "model's, so read them. Double-click a reply to change it, or empty it to leave it out.")
+            chats_btn = gr.Button("Write chat examples", variant="primary", scale=0, min_width=200)
+            chats_md = gr.Markdown(chat_summary())
+            chats_df = gr.Dataframe(chat_table(), headers=CHAT_COLS, interactive=True, wrap=True, max_height=420,
+                                    static_columns=[0, 1, 2], column_widths=["6%", "18%", "32%", "44%"], show_label=False)
+            with gr.Row():
+                chats_reload = gr.Button("↻ Reload table")
+                chats_save = gr.Button("Save my edits")
             with gr.Accordion("Add your own examples", open=True):
                 gr.Markdown("Real replies teach a chatbot more than documents do. Even a few dozen help.")
                 own_q = gr.Textbox(label="Someone asks")
@@ -724,10 +777,10 @@ def build():
             chart = gr.skip() if stamp == drawn else curve()        # redrawing makes it flicker
             return jobs.status(), "\n".join(jobs.lines), gpu(), chart, stamp, (jobs.name, jobs.state), chat_status()
 
-        results = [model_md, base_md, use_cg, shared_cg, docs_df, docs_md, df, data_md, cmp_md, chat_md]
+        results = [model_md, base_md, use_cg, shared_cg, docs_df, docs_md, df, data_md, chats_df, chats_md, cmp_md, chat_md]
 
         def refresh():
-            return model_card(), f"**Model:** {project_base(here.p)}", use_list(), shared_list(), doc_table(), doc_summary(), table(), data_summary(), comparison(), chat_status()
+            return model_card(), f"**Model:** {project_base(here.p)}", use_list(), shared_list(), doc_table(), doc_summary(), table(), data_summary(), chat_table(), chat_summary(), comparison(), chat_status()
 
         def finished(now, last):
             """Refresh results once, when a job ends."""
@@ -834,6 +887,9 @@ def build():
         stop_btn.click(jobs.stop)
         reload_btn.click(lambda: (table(), data_summary()), None, [df, data_md])
         save_btn.click(save_questions, df, data_md)
+        chats_btn.click(lambda: jobs.start("Writing chat examples", HERE / "make_chats.py", *CPU))
+        chats_reload.click(lambda: (chat_table(), chat_summary()), None, [chats_df, chats_md])
+        chats_save.click(save_chats, chats_df, chats_md)
         own_btn.click(add_own, [own_q, own_a], [own_q, own_a, data_md])
 
         def load():

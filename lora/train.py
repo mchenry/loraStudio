@@ -5,7 +5,9 @@
     python lora/train.py --project NAME --resume    more epochs for the saved LoRA, replaced only if the result is better
 """
 import argparse, json, math, random, time
-from common import P, adapter_base, load_base, need_project, project_base, prompt_text, read, reply_format, write_rows
+from common import P, adapter_base, load_base, need_project, project_base, prompt_text, read, reply_format, training_rows, write_rows
+
+TALKING = ("reply", "small talk", "about you", "own")
 
 
 def encode(tok, row, max_len, form):
@@ -101,8 +103,10 @@ def main():
             target_modules="all-linear"))              # every layer except the output head
     model.print_trainable_parameters()
     form = reply_format(tok)
-    rows = [encode(tok, r, a.max_len, form) for r in read(chat) + (read(P.own) if P.own.exists() else [])]
-    valid = [encode(tok, r, a.max_len, form) for r in read(P.data / "chat_valid.jsonl")]
+    learn = training_rows("train")
+    print(f"{len(learn)} training examples, {sum(r['kind'] in TALKING for r in learn)} of them conversational", flush=True)
+    rows = [encode(tok, r, a.max_len, form) for r in learn]
+    valid = [encode(tok, r, a.max_len, form) for r in training_rows("valid")]
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.01)
     plan = [epoch_rows(rows, done + e, rng) for e in range(a.epochs)]
