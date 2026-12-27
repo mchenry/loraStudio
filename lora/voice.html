@@ -8,16 +8,27 @@
   :root { --bg:#18181b; --panel:#27272a; --line:#3f3f46; --text:#f4f4f5; --dim:#a1a1aa; --go:#ea580c; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 "Source Sans Pro", system-ui, sans-serif; }
-  main { max-width:1100px; height:100vh; margin:0 auto; padding:24px; display:grid; grid-template-columns:320px 1fr; gap:28px; }
-  .who { display:flex; flex-direction:column; gap:14px; }
-  #face { width:100%; aspect-ratio:4/5; border-radius:14px; object-fit:cover; background:var(--panel); border:3px solid var(--line); }
+  main { max-width:1100px; height:100vh; margin:0 auto; padding:24px; display:grid; grid-template:auto minmax(0,1fr) / 320px 1fr; gap:22px 28px; }
+  /* Whose turn it is, as in docent: one colour per state, on the banner and around the face. */
+  main { --c:#52525b; }
+  [data-phase=listening] { --c:#15803d; } [data-phase=hearing] { --c:#1d4ed8; } [data-phase=thinking] { --c:#5b21b6; }
+  [data-phase=speaking] { --c:#9a3412; } [data-phase=error] { --c:#991b1b; }
+  #turn { grid-column:1/-1; border-radius:14px; padding:16px 22px; text-align:center; background-color:var(--c); transition:background-color .2s; }
+  #status { font-size:30px; font-weight:700; line-height:1.25; }
+  #hint { min-height:24px; }
+  [data-phase=listening] #turn { animation:breathe 1.8s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { box-shadow:0 0 0 0 #22c55ecc; } 50% { box-shadow:0 0 0 12px #22c55e00; } }
+  [data-phase=thinking] #turn, [data-phase=speaking] #turn { animation:stripes 1.2s linear infinite;
+    background-image:repeating-linear-gradient(-45deg, #0000 0 14px, #0003 14px 28px); background-size:39.6px 39.6px; }
+  @keyframes stripes { to { background-position:39.6px 0; } }
+  @media (prefers-reduced-motion:reduce) { #turn { animation:none !important; } }
+  .who { display:flex; flex-direction:column; gap:14px; min-height:0; }
+  #face { width:100%; aspect-ratio:4/5; min-height:0; border-radius:14px; object-fit:cover; background:var(--panel); border:6px solid var(--c); transition:border-color .2s; }
   #letter { display:flex; align-items:center; justify-content:center; font-size:120px; color:var(--dim); }
-  .speaking #face, .speaking #letter { border-color:var(--go); }
   [hidden] { display:none !important; }
   h1 { font-size:24px; margin:0; }
-  #status { color:var(--dim); min-height:24px; }
-  #meter { height:6px; background:var(--panel); border-radius:3px; overflow:hidden; }
-  #meter div { height:100%; width:0; background:#22c55e; }
+  #meter { height:12px; margin-top:8px; background:#0005; border-radius:6px; overflow:hidden; }
+  #meter div { height:100%; width:0; background:#fff; }
   button { font:inherit; font-weight:600; color:var(--text); background:#52525b; border:0; border-radius:8px; padding:10px 16px; cursor:pointer; }
   button.go { background:var(--go); }
   button:disabled { opacity:.45; cursor:default; }
@@ -27,18 +38,21 @@
   #log b { display:block; font-size:13px; color:var(--dim); }
   #log .bad { color:#fca5a5; }
   form { display:flex; gap:10px; }
-  input { flex:1; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  input { flex:1; min-width:0; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   small { color:var(--dim); }
-  @media (max-width:760px) { main { grid-template-columns:1fr; height:auto; } #face, #letter { max-width:220px; } #log { min-height:40vh; } }
+  @media (max-width:760px) { main { grid-template:none / minmax(0,1fr); height:auto; } #turn { position:sticky; top:8px; z-index:1; } #status { font-size:24px; } #face, #letter { max-width:220px; } #log { min-height:40vh; } }
 </style>
 </head>
 <body>
-<main id="main">
+<main id="main" data-phase="idle">
+  <section id="turn">
+    <div id="status" role="status">Press Start to talk</div>
+    <div id="hint"></div>
+    <div id="meter"><div></div></div>
+  </section>
   <section class="who">
     <img id="face" alt="" hidden><div id="letter" hidden></div>
     <h1 id="name"></h1>
-    <div id="status" role="status">Press Start, then talk</div>
-    <div id="meter"><div></div></div>
     <button id="start" class="go">Start</button>
     <button id="hush" disabled>Stop this reply</button>
     <small>An AI trained on this author's writing, not the person. It can state wrong things confidently.</small>
@@ -69,8 +83,28 @@ function face(state) {
 INFO.faces.forEach(f => { new Image().src = "/voice/face/" + f; });
 face("base");
 
-const status = t => { $("status").textContent = t; };
-const resting = () => status(listening ? "Listening" : loaded ? "Ready. Press Start to talk, or type" : "Press Start, then talk");
+function status(phase, text, hint = "") {
+  const was = $("main").dataset.phase;
+  $("main").dataset.phase = phase; $("status").textContent = text; $("hint").textContent = hint;
+  if (phase === "listening" && was !== "listening" && was !== "hearing") chime();      // the turn has come back
+}
+function resting() {
+  if (!listening) status("idle", "Press Start to talk", "The mic is off. You can also type a message.");
+  else if (floor !== null) status("calibrating", "⏳ Wait a moment…", "Measuring the room. Stay quiet for a second.");
+  else status("listening", "🎤 Your turn, go ahead", "The mic is on. Just start talking.");
+}
+const paused = () => listening ? "The mic is paused. " : "";
+let deafUntil = 0;
+function chime() {                                            // two soft notes, not heard as speech
+  deafUntil = performance.now() + 300;
+  [660, 880].forEach((hz, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.09;
+    o.frequency.value = hz;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.085, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.17);
+  });
+}
 function line(who, text, bad) {
   const p = document.createElement("p"), b = document.createElement("b"), s = document.createElement("span");
   b.textContent = who; s.textContent = text; if (bad) s.className = "bad";
@@ -87,9 +121,9 @@ async function call(name, body) {
 
 async function load() {
   if (loaded) return true;
-  status("Loading the model… the first time takes a minute or more"); face("thinking");
+  status("thinking", "⏳ Loading the model…", "Not listening yet. The first time takes a minute or more."); face("thinking");
   try { await call("load"); loaded = true; }
-  catch (e) { line("Problem", e.message, true); status("Not loaded"); }
+  catch (e) { line("Problem", e.message, true); status("error", "⚠️ The model didn't load", "The reason is in the chat."); }
   face(loaded ? "base" : "sorry");
   return loaded;
 }
@@ -118,7 +152,7 @@ function speaker(mine) {
         free();
         if (!blob || !blob.size || mine !== turn) return;
         const url = URL.createObjectURL(blob);
-        status("Speaking"); face("info"); $("main").classList.add("speaking");
+        status("speaking", `🔊 ${INFO.name} is speaking`, paused() + "Press Stop this reply to cut in."); face("info");
         await play(url);
         URL.revokeObjectURL(url);
       });
@@ -141,7 +175,7 @@ async function respond(text) {
   const messages = turns.filter(t => t.reply).flatMap(t => [{ role: "user", content: t.asked }, { role: "assistant", content: t.reply }]);
   messages.push({ role: "user", content: text });
   line("You", text); turns.push(pair);
-  status("Thinking"); face("thinking"); $("hush").disabled = false;
+  status("thinking", "💭 Thinking…", paused() + "Your turn comes after the reply."); face("thinking"); $("hush").disabled = false;
   const out = speaker(mine);
   let reply = "", spoken = 0, span = null, problem = "";
   try {
@@ -175,7 +209,7 @@ async function respond(text) {
 }
 function settle(look) {
   busy = false; heard = null; quiet = [];
-  $("main").classList.remove("speaking"); $("hush").disabled = true;
+  $("hush").disabled = true;
   face(look); resting();
 }
 function hush() {
@@ -207,7 +241,7 @@ function wav(chunks, rate) {
 function onAudio(e) {
   const buf = new Float32Array(e.inputBuffer.getChannelData(0)), secs = buf.length / ctx.sampleRate;
   const level = Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length);
-  if (busy) { $("meter").firstChild.style.width = 0; return; }              // don't hear our own voice
+  if (busy || performance.now() < deafUntil) { $("meter").firstChild.style.width = 0; return; }              // don't hear our own voice or chime
   if (floor !== null) {
     quiet.push(level); floor += secs;
     if (floor >= 1) {
@@ -219,7 +253,7 @@ function onAudio(e) {
   }
   $("meter").firstChild.style.width = Math.min(100, level / level0 * 40) + "%";
   if (level > level0) {
-    if (!heard) { heard = { chunks: quiet, voiced: 0 }; quiet = []; status("Hearing you"); }
+    if (!heard) { heard = { chunks: quiet, voiced: 0 }; quiet = []; status("hearing", "🎤 Hearing you…", "Pause when you're done."); }
     still = 0; heard.voiced += secs;
   } else if (heard) still += secs;
   if (!heard) { quiet.push(buf); if (quiet.length > 3) quiet.shift(); return; }   // keeps the first syllable
@@ -231,31 +265,31 @@ async function sayIt() {
   heard = null; still = 0;
   if (h.voiced < MIN_SPEECH) { resting(); return; }
   const mine = ++turn;
-  busy = true; status("Writing down what you said"); face("thinking"); $("hush").disabled = false;
+  busy = true; status("thinking", "💭 Got it, one moment…", "The mic is paused while your words are written down."); face("thinking"); $("hush").disabled = false;
   let text = "", problem = "";
   try { text = (await (await call("transcribe", wav(h.chunks, rate))).json()).text; } catch (e) { problem = e.message; }
   if (mine !== turn) return;
   if (text) return respond(text);
   if (problem) line("Problem", problem, true);
   settle(problem ? "sorry" : "base");
-  if (!problem) status("Didn't catch that. Listening");
+  if (!problem) status("listening", "🎤 Didn't catch that", "It's still your turn. Please say it again.");
 }
 async function start() {
   $("start").disabled = true;
   try {
     if (!(await load())) return;
     try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-    catch (e) { line("Problem", "The microphone isn't available. Allow it in the browser's address bar, or type instead.", true); resting(); return; }
+    catch (e) { line("Problem", "The microphone isn't available. Allow it in the browser's address bar, or type instead.", true); status("error", "⚠️ No microphone", "Allow it in the browser's address bar, or type a message."); return; }
     ctx = new AudioContext(); await ctx.resume();
     node = ctx.createScriptProcessor(4096, 1, 1); node.onaudioprocess = onAudio;
     ctx.createMediaStreamSource(mic).connect(node); node.connect(ctx.destination);
     floor = 0; quiet = []; heard = null; listening = true;
     $("start").textContent = "Stop listening"; $("start").className = "";
-    status("Measuring the room. Stay quiet for a second");
+    if (!busy) resting();
   } finally { $("start").disabled = false; }
 }
 function stop() {
-  hush(); listening = false; heard = null;
+  listening = false; hush(); heard = null;
   node.onaudioprocess = null; mic.getTracks().forEach(t => t.stop()); ctx.close();
   $("meter").firstChild.style.width = 0; $("start").textContent = "Start"; $("start").className = "go"; resting();
 }
@@ -269,6 +303,7 @@ $("typed").onsubmit = async e => {
   $("box").value = ""; busy = true;
   if (await load()) respond(text); else { busy = false; $("box").value = text; }
 };
+resting();
 if (!INFO.speaks) line("Note", "Replies will be shown but not spoken. Add an ElevenLabs key and a voice ID on LoRA Studio's Voice tab, then reload this page.");
 </script>
 </body>

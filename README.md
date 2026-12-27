@@ -107,7 +107,9 @@ After changing the documents, build, write questions, write chat examples and tr
 
 Open **Voice**, then **Open voice chat**. Press **Start**, wait a second while it measures the room,
 and talk; it answers when you pause. It doesn't listen while it speaks, so use **Stop this reply** to
-interrupt. You can type too. The voice, name and face belong to the open project.
+interrupt. You can type too. The banner at the top shows whose turn it is: **green** with a soft chime
+means talk now, blue means it's hearing you, and moving stripes mean the mic is paused while it thinks
+or speaks. The voice, name and face belong to the open project.
 
 - **Speaking** uses ElevenLabs with your own key. Use `elevenlabs_key.txt` (see *Keys*), or
   paste it on the Voice tab, which saves it as plain text in `.lorastudio` in your user folder. If the key is restricted, it needs text to speech
